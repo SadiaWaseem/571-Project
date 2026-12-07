@@ -115,4 +115,4 @@ Instances and published solutions belong to the authors of [1] and are downloade
 
 [1] M. A. Masmoudi, R. Baldacci, P. Fontaine, E. Khayya, "A novel multi-compartment vehicle routing problem with time windows: Reconfigurable vehicles and dynamic compartments," *European Journal of Operational Research*, 335(3), 787–801, 2026. Data/code: https://github.com/Masmoudi-Amine/MVRDC-
 
-**AI assistance.** Parts of this code were written with the help of an AI assistant (Claude, Anthropic), as permitted in ISE 571. The group reviewed the code, chose the Q-learning design and is responsible for the results.
+**AI assistance.** Claude is used to assist for the coding. 
