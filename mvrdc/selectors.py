@@ -56,6 +56,9 @@ class Selector:
         self.n_h, self.n_it, self.rng = n_h, n_it, rng
         self.picks = [0] * n_h
         self.outcomes = [[0] * len(Outcome) for _ in range(n_h)]
+        # (elapsed share of budget, action, outcome) for every step, so the
+        # change in the policy's choices during a run can be plotted.
+        self.trace: List[Tuple[float, int, int]] = []
 
     def start_restart(self) -> None:
         pass
@@ -66,12 +69,14 @@ class Selector:
     def feedback(self, h: int, outcome: Outcome, s: SearchState) -> None:
         self.picks[h] += 1
         self.outcomes[h][outcome] += 1
+        self.trace.append((round(s.elapsed_frac, 4), int(h), int(outcome)))
 
     def end_restart(self, restart: int) -> None:
         pass
 
     def stats(self) -> Dict[str, object]:
-        return {"picks": list(self.picks), "outcomes": [list(o) for o in self.outcomes]}
+        return {"picks": list(self.picks), "outcomes": [list(o) for o in self.outcomes],
+                "trace": [list(t) for t in self.trace]}
 
 
 class SweepSelector(Selector):

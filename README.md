@@ -64,12 +64,19 @@ python experiments/run.py --data data/MVRDC --sizes "200 customers" --every 2 \
 python experiments/run.py --data data/MVRDC --instances A0-50-C121 A0-50-R121 A0-50-RC121 \
     A1-50-C221 A2-50-R221 A2-50-RC221 --algorithms ops-q --q alpha=0.3 \
     --label "ops-q@alpha=0.3" --seeds 1-3 --time-limit 60 --workers 2 --out results/sens
+
+# Adaptation during the run: ops-Q and ops-ALNS with every choice time-stamped -> ~20 min on 2 cores
+python experiments/run.py --data data/MVRDC --instances A0-50-C121 A0-50-R121 A0-50-RC121 \
+    A1-50-C221 A2-50-R221 A2-50-RC221 --algorithms ops-q ops-alns --seeds 1-3 \
+    --time-limit 60 --workers 2 --out results/adapt
+python experiments/plot_adaptation.py --res results/adapt --out paper/figs
 ```
 
 * **Resumable.** Each run writes `<out>/runs/<instance>__<alg>__<seed>.json`, and existing runs are skipped. On Colab, write to Google Drive and rerun after a disconnect.
 * **Stored results** (as `runs.zip`, unpacked automatically by `mvrdc.analysis`):
   * `results/main`: Experiment 2, 900 runs (30 instances × 6 methods × 5 seeds × 60 s), produced on an Apple MacBook Pro (4 performance cores, Python 3.9) with `--workers 3`;
   * `results/sens`: sensitivity study, 144 runs (8 Q-learning variants × 6 instances × 3 seeds × 60 s), same machine;
+  * `results/adapt`: adaptation study, 36 runs (ops-Q and ops-ALNS × 6 instances × 3 seeds × 60 s) with a per-step trace of every operator choice (`selector_stats["trace"]`: elapsed share of budget, action, outcome);
   * `results/pilot` and `results/opt2_pilot`: 6-instance pilot studies (3 seeds, 30 s) of Experiments 1 and 2.
 
   Every stored solution was re-checked by an independent feasibility checker.
@@ -103,6 +110,7 @@ mvrdc/            instance.py      parser, physical vehicles, distance matrix
                   published.py     reader for the authors' published routes
 experiments/run.py                 resumable experiment runner (CLI)
 experiments/make_figures.py        regenerates the paper figures from results/main
+experiments/plot_adaptation.py     operator choices over the run (fig_adaptation) from results/adapt
 paper/                             IEEE paper source (main.tex, refs.bib, figs/)
 notebooks/MVRDC_QVNS.ipynb         Colab notebook
 tests/                             pytest suite

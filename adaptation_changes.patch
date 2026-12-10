@@ -1,0 +1,117 @@
+diff --git a/README.md b/README.md
+index 36c83e2..1a4e8a4 100644
+--- a/README.md
++++ b/README.md
+@@ -64,12 +64,19 @@ python experiments/run.py --data data/MVRDC --sizes "200 customers" --every 2 \
+ python experiments/run.py --data data/MVRDC --instances A0-50-C121 A0-50-R121 A0-50-RC121 \
+     A1-50-C221 A2-50-R221 A2-50-RC221 --algorithms ops-q --q alpha=0.3 \
+     --label "ops-q@alpha=0.3" --seeds 1-3 --time-limit 60 --workers 2 --out results/sens
++
++# Adaptation during the run: ops-Q and ops-ALNS with every choice time-stamped -> ~20 min on 2 cores
++python experiments/run.py --data data/MVRDC --instances A0-50-C121 A0-50-R121 A0-50-RC121 \
++    A1-50-C221 A2-50-R221 A2-50-RC221 --algorithms ops-q ops-alns --seeds 1-3 \
++    --time-limit 60 --workers 2 --out results/adapt
++python experiments/plot_adaptation.py --res results/adapt --out paper/figs
+ ```
+ 
+ * **Resumable.** Each run writes `<out>/runs/<instance>__<alg>__<seed>.json`, and existing runs are skipped. On Colab, write to Google Drive and rerun after a disconnect.
+ * **Stored results** (as `runs.zip`, unpacked automatically by `mvrdc.analysis`):
+   * `results/main`: Experiment 2, 900 runs (30 instances × 6 methods × 5 seeds × 60 s), produced on an Apple MacBook Pro (4 performance cores, Python 3.9) with `--workers 3`;
+   * `results/sens`: sensitivity study, 144 runs (8 Q-learning variants × 6 instances × 3 seeds × 60 s), same machine;
++  * `results/adapt`: adaptation study, 36 runs (ops-Q and ops-ALNS × 6 instances × 3 seeds × 60 s) with a per-step trace of every operator choice (`selector_stats["trace"]`: elapsed share of budget, action, outcome);
+   * `results/pilot` and `results/opt2_pilot`: 6-instance pilot studies (3 seeds, 30 s) of Experiments 1 and 2.
+ 
+   Every stored solution was re-checked by an independent feasibility checker.
+@@ -103,6 +110,7 @@ mvrdc/            instance.py      parser, physical vehicles, distance matrix
+                   published.py     reader for the authors' published routes
+ experiments/run.py                 resumable experiment runner (CLI)
+ experiments/make_figures.py        regenerates the paper figures from results/main
++experiments/plot_adaptation.py     operator choices over the run (fig_adaptation) from results/adapt
+ paper/                             IEEE paper source (main.tex, refs.bib, figs/)
+ notebooks/MVRDC_QVNS.ipynb         Colab notebook
+ tests/                             pytest suite
+diff --git a/mvrdc/selectors.py b/mvrdc/selectors.py
+index 33b0309..217f5da 100644
+--- a/mvrdc/selectors.py
++++ b/mvrdc/selectors.py
+@@ -56,6 +56,9 @@ class Selector:
+         self.n_h, self.n_it, self.rng = n_h, n_it, rng
+         self.picks = [0] * n_h
+         self.outcomes = [[0] * len(Outcome) for _ in range(n_h)]
++        # (elapsed share of budget, action, outcome) for every step, so the
++        # change in the policy's choices during a run can be plotted.
++        self.trace: List[Tuple[float, int, int]] = []
+ 
+     def start_restart(self) -> None:
+         pass
+@@ -66,12 +69,14 @@ class Selector:
+     def feedback(self, h: int, outcome: Outcome, s: SearchState) -> None:
+         self.picks[h] += 1
+         self.outcomes[h][outcome] += 1
++        self.trace.append((round(s.elapsed_frac, 4), int(h), int(outcome)))
+ 
+     def end_restart(self, restart: int) -> None:
+         pass
+ 
+     def stats(self) -> Dict[str, object]:
+-        return {"picks": list(self.picks), "outcomes": [list(o) for o in self.outcomes]}
++        return {"picks": list(self.picks), "outcomes": [list(o) for o in self.outcomes],
++                "trace": [list(t) for t in self.trace]}
+ 
+ 
+ class SweepSelector(Selector):
+diff --git a/notebooks/MVRDC_QVNS.ipynb b/notebooks/MVRDC_QVNS.ipynb
+index 767f937..2926482 100644
+--- a/notebooks/MVRDC_QVNS.ipynb
++++ b/notebooks/MVRDC_QVNS.ipynb
+@@ -2244,6 +2244,43 @@
+     "plt.tight_layout(); plt.show()"
+    ]
+   },
++  {
++   "cell_type": "markdown",
++   "id": "842216b0",
++   "metadata": {},
++   "source": [
++    "**Adaptation over many runs.** The two traces above are single runs. To show the pattern holds, ops-Q and ops-ALNS are run on the six sensitivity instances (one per family), 3 seeds, 60 s, logging the time of every operator choice. The figure gives the share of steps of each operator pair in each tenth of the budget, averaged over runs, per fleet class; the table compares the first and last third of the budget. Set `RUN_ADAPT = True` to rerun (36 runs, about 20 min with 2 workers); otherwise the stored results are used."
++   ]
++  },
++  {
++   "cell_type": "code",
++   "execution_count": null,
++   "id": "b6d98960",
++   "metadata": {},
++   "outputs": [],
++   "source": [
++    "RUN_ADAPT = False\n",
++    "ADAPT_DIR = f\"{RESULTS_ROOT}/adapt\"\n",
++    "ADAPT_INSTANCES = \"A0-50-C121 A0-50-R121 A0-50-RC121 A1-50-C221 A2-50-R221 A2-50-RC221\"\n",
++    "if RUN_ADAPT:\n",
++    "    !python experiments/run.py --data $DATA --instances $ADAPT_INSTANCES --algorithms ops-q ops-alns \\\n",
++    "        --seeds 1-3 --time-limit 60 --workers 2 --out \"$ADAPT_DIR\""
++   ]
++  },
++  {
++   "cell_type": "code",
++   "execution_count": null,
++   "id": "2203252e",
++   "metadata": {},
++   "outputs": [],
++   "source": [
++    "ADAPT = results_dir(ADAPT_DIR, \"results/adapt\")\n",
++    "!python experiments/plot_adaptation.py --res \"$ADAPT\" --out paper/figs\n",
++    "from IPython.display import Image, display\n",
++    "display(Image(\"paper/figs/fig_adaptation.png\"))\n",
++    "pd.read_csv(f\"{ADAPT}/adaptation_summary.csv\")"
++   ]
++  },
+   {
+    "cell_type": "markdown",
+    "id": "041d3806",
+@@ -3268,4 +3305,4 @@
+  },
+  "nbformat": 4,
+  "nbformat_minor": 5
+-}
+\ No newline at end of file
++}
