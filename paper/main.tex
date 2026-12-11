@@ -1,0 +1,284 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\allowdisplaybreaks
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{array}
+\usepackage[table]{xcolor}
+
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{6pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{3pt}
+
+\begin{document}
+
+\title{Adaptive Destroy-and-Repair Variable Neighborhood Search with Q-Learning Operator Selection for Multi-Compartment Routing with Reconfigurable Vehicles}
+
+\author{\IEEEauthorblockN{Maha Abd Elhakeem, Sadia Waseem, Saphiah Bajba}
+\IEEEauthorblockA{Department of Industrial and Systems Engineering, King Fahd University of Petroleum and Minerals, Dhahran, Saudi Arabia\\
+ISE 571 Heuristic Search Methods --- Term Project, Group 6}}
+
+\maketitle
+
+\begin{abstract}
+The multi-compartment vehicle routing problem with time windows, reconfigurable vehicles and dynamic compartments (MVRDC) models fresh and frozen grocery delivery with single-temperature vehicles carrying the other product in frigoboxes, and mixed vehicles configured before departure. Masmoudi et al.'s multi-start variable neighborhood search (MS-VNS) is reimplemented in Python, validated, and used to study where learning helps. A Q-learning neighborhood selector beats the original policy but not the rule of always applying remove-insert, so Q-learning is then used to choose among eight destroy-and-repair pairs inside remove-insert. On 30 instances with 200 customers and equal 60\,s budgets, the original policy ends 3.7\% above the published solutions, whereas the operator portfolio ends 12.5--13.6\% below them with 2.4 fewer vehicles than MS-VNS. Q-learning does not beat the roulette wheel of adaptive large neighborhood search or random selection overall (unadjusted $p=0.15$, $0.84$). It is best with small vehicles and worst with large ones, because its penalty for infeasible moves steers it away from route removal.
+\end{abstract}
+
+\begin{IEEEkeywords}
+multi-compartment vehicle routing, cold chain, variable neighborhood search, adaptive large neighborhood search, Q-learning, operator selection
+\end{IEEEkeywords}
+
+\section{Introduction}
+Temperature-controlled distribution is central to food security. About 14\% of the food produced worldwide is lost between harvest and retail~\cite{fao2019}; the lack of refrigeration alone causes the loss of 526 million tonnes per year, and the food cold chain accounts for roughly 4\% of global greenhouse-gas emissions~\cite{unep2022}. In Saudi Arabia, 33.1\% of the available food in the main commodities is lost or wasted~\cite{alshabanat2021}. Retailers that deliver both fresh and frozen products must choose between duplicated single-temperature fleets and costly multi-compartment vehicles~\cite{ostermeier2021}.
+
+Masmoudi et al.~\cite{masmoudi2026} introduced a middle ground, the MVRDC: fresh and frozen vehicles carry the ``foreign'' product in modular frigoboxes drawn from a limited depot stock, and mixed vehicles select one of several predefined fresh/frozen compartment splits before departure. Routing, vehicle selection, configuration and frigobox allocation are coupled, so the authors proposed a multi-start variable neighborhood search (MS-VNS) whose four shaking neighborhoods are re-ordered every 100 restarts according to adaptive scores.
+
+The survey in Section~II shows that learned operator selection already exists for multi-compartment and cold-chain problems~\cite{huang2026,xiang2026,shang2023}, but not for reconfigurable vehicles with frigoboxes under time windows. The aim of this paper is to determine whether, and where, learning improves the MS-VNS on this problem. The objectives and contributions are (1) an open Python implementation of the MVRDC and its MS-VNS, validated against the 74 published solutions that can be checked, with the differences between the paper and the authors' code documented; (2) a diagnosis of the original neighborhoods: most swap and relocate shakes are infeasible, and score-based re-ordering cannot reallocate effort away from them; and (3) a destroy-and-repair operator portfolio with Q-learning selection, compared on equal budgets with the ALNS roulette wheel~\cite{ropke2006} and random selection, on 30 instances, with statistical tests and a parameter-sensitivity study.
+Section~II reviews the literature, Section~III states the model, Section~IV presents the algorithms, Section~V reports the experiments and Section~VI concludes.
+
+\section{Literature Review}
+\textit{Search and taxonomy.} Scopus was searched on 10 November 2026 for multi-compartment, reconfigurable or cold-chain vehicle routing combined with metaheuristics, neighborhood search or (reinforcement) learning in titles, abstracts and keywords (2021 onward). Of 111 records, title and abstract screening removed 4 non-routing studies, 8 without compartments or a cold-chain constraint and 4 without an algorithm, leaving 95; the closest are discussed here, with older benchmark and method papers. Following~\cite{karimi2022}, the studies are classified on two axes (Fig.~\ref{fig:tax}): the search paradigm, in which learning may supply inputs, select operators or construct routes end to end, and the problem setting (compartment flexibility, time windows and emissions). Table~\ref{tab:lit} compares the three branches on common criteria.
+
+\begin{figure}[t]
+\centering\scriptsize
+\renewcommand{\arraystretch}{1.05}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{|>{\raggedright\arraybackslash}p{1.5cm}|>{\raggedright\arraybackslash}p{2.15cm}|>{\raggedright\arraybackslash}p{1.65cm}|>{\raggedright\arraybackslash}p{1.75cm}|}
+\hline
+\textbf{Paradigm}\,$\downarrow$ \textbf{Setting}\,$\rightarrow$ & \textbf{Single or fixed compartments} & \textbf{Flexible compartments} & \textbf{Reconfigurable vehicles, frigoboxes}\\ \hline
+Exact & --- & \cite{hessler2021}, \cite{aerts2024}$^{T}$, \cite{chajakis2003} & \cite{masmoudi2026}$^{T}$ (MILP)\\ \hline
+Classical meta\-heuristics & \cite{ropke2006}$^{T}$, \cite{chenshi2019}$^{T}$, \cite{eshtehadi2020}$^{T}$, \cite{chen2020vns}$^{TE}$, \cite{guo2022}$^{E}$ & --- & \cite{masmoudi2026}$^{T}$ (MS-VNS)\\ \hline
+Learning: inputs & \cite{chamurally2024} & --- & ---\\ \hline
+Learning: operator selection & \cite{xiang2026}, \cite{wu2027}$^{E}$, \cite{wang2025}$^{T}$, \cite{xu2026}$^{T}$ & \cite{huang2026}, \cite{shang2023}$^{E}$ & \cellcolor{gray!20}\textbf{this work}$^{T}$\\ \hline
+Learning: end to end & \cite{kool2019}, \cite{hu2025}$^{E}$ & --- & ---\\ \hline
+\end{tabular}
+\caption{Two-axis taxonomy of the reviewed studies: search paradigm (rows) and problem setting (columns); $^{T}$ time windows, $^{E}$ emissions. The shaded cell is the gap addressed here.}\label{fig:tax}
+\end{figure}
+
+\begin{table}[t]
+\caption{The three branches of Fig.~\ref{fig:tax} compared on common criteria (last column: non-exhaustive examples)}\label{tab:lit}
+\centering\scriptsize\setlength{\tabcolsep}{2pt}
+\renewcommand{\arraystretch}{1.0}
+\begin{tabular}{>{\raggedright\arraybackslash}p{1.0cm}>{\raggedright\arraybackslash}p{1.7cm}>{\raggedright\arraybackslash}p{1.85cm}>{\raggedright\arraybackslash}p{2.05cm}>{\raggedright\arraybackslash}p{1.25cm}}
+\toprule
+Criterion & Exact & Classical metaheuristics & Learning-guided & Examples\\
+\midrule
+Paradigm & MILP, branch-and-cut, branch-price-and-cut & ALNS, VNS, ant colony & learned inputs, operator selection, end-to-end construction & \cite{hessler2021,ropke2006,karimi2022}\\
+Setting & flexible or reconfigurable; time windows & mostly fixed; time windows, carbon & flexible or fixed; carbon; time windows rare & \cite{masmoudi2026,chen2020vns,huang2026}\\
+Data & instances built from VRPTW benchmarks & Chen--Shi set, generated sets & mostly synthetic; real road or sales data rare & \cite{chenshi2019,hu2025,chamurally2024}\\
+Scala\-bility & ${\le}50$ customers; CPLEX beaten on 6 of 15 at 20 & 100--288 nodes & 20--300 customers; retrained per size & \cite{hessler2021,masmoudi2026,wang2025}\\
+Bench\-marking & proven optima & best-known solutions (best gap 0.45\%) & own instances, often weak baselines & \cite{eshtehadi2020,huang2026}\\
+Run time & hours (4\,h limit) & minutes at 100 customers & ${<}1$\,s per batch once trained; 8--20\,h training & \cite{masmoudi2026,hu2025,wang2025}\\
+\midrule
+Pros & proven optima and bounds & scale to hundreds of customers; no training & adapt to the search state; fast once trained & \cite{hessler2021,eshtehadi2020,wang2025}\\
+Cons & ${\le}50$ customers; hours per instance & hand-tuned parameters; fixed adaptation & training cost; retraining per size; weak baselines & \cite{masmoudi2026,ropke2006,hu2025}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textit{Exact and classical methods.} Exact methods reach 50 customers with flexible compartments~\cite{hessler2021}, but with a four-hour limit CPLEX was beaten by the MS-VNS on 6 of 15 twenty-customer MVRDC instances~\cite{masmoudi2026}. Among metaheuristics, ALNS~\cite{ropke2006} gives the best result on the 100-customer MCmpt-VRPTW benchmark of~\cite{chenshi2019} (0.45\% average best-run gap~\cite{eshtehadi2020}); VNS handles carbon emissions with time windows~\cite{chen2020vns}; and a three-dimensional ant colony reaches 288 nodes but is far slower than a trained model~\cite{guo2022,hu2025}. The MS-VNS of~\cite{masmoudi2026} is 4.64\% from the best-known solutions there on average but is the only method for reconfigurable vehicles; frigoboxes appear earlier only in~\cite{chajakis2003}, without time windows. All rely on hand-tuned or score-based adaptation.
+
+\textit{Learning-guided search.} A neural demand forecast passed to ALNS improves robustness, but its real data cover only 10 and 50 customers~\cite{chamurally2024}. Q-learning selects operators inside a genetic algorithm for flexible compartments, compared only with two genetic algorithms and without time windows~\cite{huang2026}, inside an ant colony for a two-echelon problem~\cite{xiang2026}, and in hyper-heuristics for green location-routing~\cite{shang2023} and single-temperature cold chains, whose results stay 0--5.5\% above best-known CVRP values~\cite{wu2027}. PPO selects ALNS operators for the VRPTW after hours of training~\cite{wang2025}, and a transformer selects VNS operators under multiple time windows, on synthetic data only~\cite{xu2026}. End-to-end deep reinforcement learning answers in under a second, but with fixed compartments and no time windows~\cite{hu2025}.
+
+\textit{Gaps.} Three things are missing from the literature. First, no study learns the search policy for reconfigurable vehicles with frigobox allocation under time windows (Fig.~\ref{fig:tax}). Second, learned selectors are rarely compared on equal budgets with the adaptive mechanism they replace, the roulette wheel of ALNS. Third, most studies use their own instances and baselines, so results rarely transfer. This work addresses the first two on the public instances of~\cite{masmoudi2026}.
+
+\section{Problem Formulation and Modeling}
+Let $V=\{0,\dots,n\}$ with depot $0$ and customers $V_C=V\setminus\{0\}$. Arc $(i,j)$ has cost $c_{ij}$ and travel time $t_{ij}$, and customer $i$ has service time $d_i$, time window $[e_i,l_i]$ and demands $q_{ip}$ for products $p\in P=\{1,2\}$ (fresh, frozen). The fleet $K=K_S\cup K_M$ contains single-temperature vehicles $k\in K_S$ with native product $\pi_k$, capacity $C_k$ and frigobox limit $F_k$, and mixed vehicles $k\in K_M$ with configurations $h\in J_k$ of capacities $C^p_{kh}$. A frigobox holds $w$ units and occupies $w$ units of space even when partly loaded; the depot holds $F$ boxes, and routes last at most $R_{\max}$.
+
+
+Variables: $x_{ijk}\in\{0,1\}$ if $k$ travels $(i,j)$; $y_{ik}\in\{0,1\}$ if $k$ serves $i$; $u_k\in\{0,1\}$ if $k$ is used; $z_{kh}\in\{0,1\}$ if mixed vehicle $k$ uses configuration $h$; $b_k\in\mathbb{Z}_{\ge 0}$ boxes on $k\in K_S$; $\tau_{ik}\ge 0$ service start. With loads $L_{kp}=\sum_{i\in V_C} q_{ip}y_{ik}$:
+\begin{align}
+\min\;& \omega_1\textstyle\sum_{k} u_k+\omega_2\sum_{k}\sum_{(i,j)} c_{ij}x_{ijk} \notag\\
+& +\omega_3\textstyle\sum_{k}U_k \label{eq:obj}\\
+\text{s.t.}\;& \textstyle\sum_{k} y_{ik}=1,\quad i\in V_C \label{eq:assign}\\
+& \textstyle\sum_{j} x_{ijk}=\sum_{j} x_{jik}=y_{ik},\notag\\
+& \qquad i\in V_C,\,k\in K\\
+& \textstyle\sum_{j\in V_C} x_{0jk}=\sum_{j\in V_C} x_{j0k}=u_k,\quad k\in K\\
+& L_{k\pi_k}+w b_k\le C_k u_k,\;\; L_{k\bar\pi_k}\le w b_k\le wF_k u_k,\notag\\
+& \qquad k\in K_S \label{eq:box}\\
+& \textstyle\sum_{k\in K_S} b_k\le F \label{eq:stock}\\
+& \textstyle\sum_{h} z_{kh}=u_k,\;\; L_{kp}\le\sum_{h} C^p_{kh}z_{kh},\notag\\
+& \qquad k\in K_M,\,p\in P \label{eq:config}\\
+& \tau_{jk}\ge\tau_{ik}+d_i+t_{ij}-M(1-x_{ijk}),\notag\\
+& \qquad j\in V_C,\,i\in V,\,k\in K\\
+& e_i\le\tau_{ik}\le l_i,\notag\\
+& \tau_{ik}+d_i+t_{i0}\le R_{\max}+M(1-x_{i0k}). \label{eq:tw}
+\end{align}
+Here $U_k$ is the unused space ($C_ku_k-L_{k1}-L_{k2}$ on $K_S$, $\sum_p(\sum_h C^p_{kh}z_{kh}-L_{kp})$ on $K_M$), and vehicles leave the depot at time 0. Objective~\eqref{eq:obj} is lexicographic (vehicles, then distance, then unused space) with $\omega_1=1000$, $\omega_2=1$ and $\omega_3=\theta=1/\sum_{i}(q_{i1}+q_{i2})$~\cite{masmoudi2026}. Constraints~\eqref{eq:box}--\eqref{eq:stock} place the foreign product in boxes within vehicle and depot limits, \eqref{eq:config} selects one configuration per mixed vehicle, and \eqref{eq:tw} enforces time windows and route duration. Demands and travel times are deterministic; there is one depot, one planning day and one trip per vehicle; deliveries are not split; early vehicles wait; and configurations and boxes do not change during a trip. Emissions are reported, not optimized, as they rank after vehicles and distance. The problem generalizes the capacitated VRP and is NP-hard.
+
+\section{Proposed Solution}
+\subsection{Algorithm selection}
+The MS-VNS of~\cite{masmoudi2026} is kept as the framework because it is the published method for the MVRDC, so a validated baseline and published solutions are available. Tabular Q-learning~\cite{watkins1992} is chosen as the adaptive layer because it learns online within a single run, needs no training set, and conditions its choice on the search state, which the score-based re-ordering of~\cite{masmoudi2026} ignores. The ALNS roulette wheel~\cite{ropke2006} and uniform random choice are included because a learned selector is useful only if it beats the standard adaptive mechanism and a trivial one.
+
+\subsection{Multi-start VNS framework}
+Algorithm~\ref{alg:msvns} summarizes the framework of~\cite{masmoudi2026,mladenovic1997} as implemented here. A random constructive heuristic fills vehicles in random order by cheapest feasible insertion. The \emph{policy} chooses an action $a$, which perturbs the current solution $X$; vehicles are then re-assigned by \textsc{SelectBestVehicle}, which serves box-needing routes first, each with its minimum-residual vehicle. Local search (2-opt, relocate, 2-opt$^*$, remove-two-insert-one) keeps the assignment fixed. The result $X''$ is accepted if it uses no more vehicles than $X$ and either improves $f$ or satisfies the Cauchy criterion $\beta<T^2/(T^2+\delta^2)$, with $\beta\sim U(0,1)$ and $\delta=f(X'')-f(X)$. Each restart has a budget of 20 shaking steps, the nominal budget of~\cite{masmoudi2026} (four neighborhoods, five attempts each). Because Python runs far fewer restarts than the authors' C++ code within a time budget, the temperature decays geometrically with the elapsed share of the budget, $T=T_0\,\kappa^{\xi}$, where $\xi\in[0,1]$ is the elapsed share, with $T_0=(-0.05/\ln 0.5)f(X_0)$ and $\kappa=10^{-3}$.
+
+\begin{algorithm}[t]
+\caption{Multi-start VNS with a selection policy}\label{alg:msvns}
+\begin{algorithmic}[1]
+\State $X\gets$ \Call{Construct}{}; $X^*\gets X$; $T\gets T_0$
+\While{time remains}
+  \For{step $=1,\dots,20$}
+    \State $a\gets$ \Call{Policy.choose}{state}
+    \State $X'\gets$ \Call{Shake}{$X,a$}; \Call{SelectBestVehicle}{$X'$}
+    \State $X''\gets$ \Call{LocalSearch}{$X'$}
+    \If{$v(X'')\le v(X)$ \textbf{and} ($f(X'')<f(X)$ \textbf{or} $\beta<\frac{T^2}{T^2+\delta^2}$)}
+      \State $X\gets X''$; \textbf{if} $f(X)<f(X^*)$ \textbf{then} $X^*\gets X$
+    \EndIf
+    \State \Call{Policy.update}{$a$, outcome}
+  \EndFor
+  \State $X\gets$ \Call{Construct}{}; update $T$ \Comment{multi-start}
+\EndWhile
+\State \Return $X^*$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Implementation and validation}
+Where the authors' public code differs from their paper (e.g., acceptance $T/(T^2+\delta^2)$ instead of $T^2/(T^2+\delta^2)$, or a local search that keeps any feasible move), the paper is followed; all differences are listed in \texttt{docs/DEVIATIONS.md}. The implemented objective reproduces the authors' reported cost for 73 of the 74 published solutions whose instance file is also published (within 0.05; the last is off by exactly 1.0), and all 74 pass an independent feasibility audit. On the 14 checkable 10-customer instances, whose published solutions equal the CPLEX results, MS-VNS and ops-Q (below) stay within 0.016\% of those values in 5\,s.
+
+\subsection{Action spaces}
+\textit{Experiment 1 (neighborhoods).} The actions are the four shaking neighborhoods of~\cite{masmoudi2026}: $N_1$ swap, $N_2$ relocate, $N_3$ segment shift, $N_4$ remove-insert. The original policy sweeps $N_1\to N_4$ with five attempts each and re-sorts the order every 100 restarts by scores $(\phi_1,\phi_2,\phi_3)=(1,0,5)$ for a new best, an improvement, and an annealing acceptance.
+
+\textit{Experiment 2 (destroy-and-repair operators).} Every shaking step is a remove-insert move. The action is a pair (removal, insertion) out of $4\times 2=8$. \emph{Random} removal takes $\lambda$ random customers; \emph{worst} removal those with the largest detour $c_{i^-i}+c_{ii^+}-c_{i^-i^+}$, where $i^-$ and $i^+$ are the neighbors of $i$ in its route, randomized with exponent 3~\cite{ropke2006}; \emph{related} (Shaw) removal customers close to a seed in distance and ready time, exponent 6~\cite{shaw1998}; and \emph{route} removal all customers of one of the three routes with the fewest customers, which targets the vehicle term of~\eqref{eq:obj}. \emph{Greedy} insertion inserts the customer with the cheapest feasible position, and \emph{regret-2} the one with the largest gap between its best and second-best route~\cite{ropke2006}.
+As in~\cite{masmoudi2026}, $\lambda\in[\max(5,0.1n),\min(100,0.3n)]$ is reset after a new best and incremented otherwise. A customer that cannot be re-inserted into any open route makes the move infeasible.
+
+\subsection{Q-learning selection policy}
+The state is discrete, $s=(o,g,\psi)$, and consists of the outcome $o$ of the last step (improved, accepted worse, or rejected/infeasible), the stagnation $g$ (steps since the last new best: $<20$, $<100$, $\ge 100$) and the search phase $\psi$ (thirds of the time budget). Experiment~2 thus has $27$ states $\times\,8$ actions; in Experiment~1 a fourth feature, frigobox use (boxes used over $F$: $<0.5$, $<0.85$, $\ge 0.85$), gives 81 states $\times\,4$ actions; it is omitted in Experiment~2. The reward is $r=5,2,0.5,0,-1$ for a new best, an improvement, an annealing acceptance, a rejection and an infeasible move. After each step,
+\begin{equation}
+Q(s,a)\leftarrow Q(s,a)+\alpha\,[\,r+\gamma\max_{a'}Q(s',a')-Q(s,a)\,]
+\end{equation}
+\cite{watkins1992}, where the last step of a restart is terminal. Actions are $\varepsilon$-greedy, with $\varepsilon$ decaying linearly from 0.3 to 0.05 over the budget, $\alpha=0.1$, $\gamma=0.9$ and optimistic initial values $Q=1$.
+
+\subsection{Rival policies}
+Every component and the time budget are shared by all policies. To find a feasible move, a neighborhood $N_1$--$N_4$ may be applied up to 10 times per shaking step and a destroy-and-repair pair up to 3 times, because a pair is far more expensive; infeasibility rates are therefore reported per step. Besides MS-VNS and uniform random choice, two further policies are included: \emph{$N_4$ only} (always remove-insert) and the \emph{ALNS roulette}~\cite{ropke2006}, in which the action probability is proportional to weights $\eta_a$, updated every 100 steps as $\eta_a\leftarrow(1-\rho)\eta_a+\rho\,W_a/m_a$, where $W_a$ accumulates $(\sigma_1,\sigma_2,\sigma_3)=(33,9,13)$ for a new best, an improvement and an acceptance, $m_a$ counts the uses of $a$ in the segment, and $\rho=0.1$.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\linewidth]{figs/fig_results.pdf}
+\caption{Best-so-far gap to~\cite{masmoudi2026} over the time budget (median and inter-quartile range of the 150 runs per method).}\label{fig:results}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.8\textwidth]{figs/fig_operators.pdf}
+\caption{Share of shaking steps per operator pair for ops-ALNS and ops-Q (bars; the dotted line is the uniform share 1/8) and share of infeasible moves per pair pooled over both selectors (crosses, right axis), by fleet class.}\label{fig:operators}
+\end{figure*}
+
+\section{Performance Evaluation}
+\subsection{Setup}
+The 200-customer MVRDC instances of~\cite{masmoudi2026} are used; they are derived from Homberger and Gehring~\cite{homberger1999}: fleet class A0 (vehicles of 150--250 units), A1 (650--750) and A2 (950--1050), with customer layouts labeled C, R or RC (A0: all three; A1: C; A2: R and RC). The main experiment uses every second instance (30 of 60: 15 A0, 5 A1, 10 A2). Each method is run with 5 seeds per instance and a limit of 60\,s. The main and sensitivity runs used one machine (Apple MacBook Pro, Python 3.9, CPU only, three runs in parallel). All instances have $F=50$ boxes with $w=40$. The performance measure is the gap to the published solution of~\cite{masmoudi2026} (recomputed from its routes), $\Delta=100\,(f-f_{\mathrm{pub}})/f_{\mathrm{pub}}$ (negative means better), reported as the best over seeds and the average over seeds, together with the number of vehicles. Gaps to~\cite{masmoudi2026} are for reference only (their C++ code ran up to 100{,}000 restarts); the methods are compared with each other on equal time. Following~\cite{demsar2006}, a Friedman test across methods and paired Wilcoxon signed-rank tests on per-instance mean costs with Holm correction are used.
+
+
+
+\subsection{Experiment 1: learned neighborhood selection}
+A diagnostic study was run on six instances (one per family), three seeds and 30\,s. Under the original sweep, 81\% of $N_1$ and 56\% of $N_2$ shakes find no feasible move, yet each neighborhood still receives a quarter of the budget; the re-ordering of~\cite{masmoudi2026} changes only the order. With Q-learning, effort shifts to $N_3$ and $N_4$ (29\% and 56\% of the steps), and the average gap falls from 4.95\% (MS-VNS) and 3.87\% (random) to $-2.75\%$, beating the original policy on all six instances. Applying $N_4$ alone, however, gives $-4.14\%$. The main experiment confirms this: Q-VNS beats MS-VNS on 28 of 30 instances, and $N_4$ alone beats Q-VNS on 28 of 30 (Table~\ref{tab:main}). The choice among neighborhoods is therefore nearly trivial, which motivates Experiment~2.
+
+
+
+\subsection{Experiment 2: learned operator selection}
+Table~\ref{tab:main} gives the results per instance family, Table~\ref{tab:tests} the statistical tests, and Fig.~\ref{fig:results} the convergence. All 900 solutions passed the independent feasibility check. The six methods differ significantly (Friedman $\chi^2=131.9$, $p<10^{-26}$; mean ranks: ops-ALNS 1.70, ops-random 2.07, ops-Q 2.23, $N_4$ only 4.07, Q-VNS 5.00, MS-VNS 5.93).
+
+\textit{Portfolio effect.} The three operator-selection methods end 12.5--13.6\% below the published solutions, whereas MS-VNS ends 3.7\% above them. They use 14.9--15.0 vehicles (MS-VNS: 17.3; $N_4$ alone: 16.6) and each beats MS-VNS, Q-VNS and $N_4$ only on all 30 instances. Selection, acceptance and local search are shared, so the gain is attributed to the destroy-and-repair operators (unlike $N_4$, they may empty a route, which is how a move saves a vehicle). After 20\% of the budget the portfolio is already below the final value of every other method (Fig.~\ref{fig:results}).
+
+\textit{Selection policy.} Among the three selectors the differences are small and not significant overall (Friedman $\chi^2=4.47$, $p=0.11$). Q-learning has the best best-over-seeds gap ($-15.1\%$) but the worst average ($-12.5\%$), with twice the seed-to-seed spread of the roulette wheel (2.1 vs.\ 1.1 points). On the 15 A0 instances (small vehicles, about 23 routes), ops-Q is the best selector: its gap is $-10.4\%$, against $-9.9\%$ for ALNS and $-8.8\%$ for random selection. It beats random selection on 12 of 15 instances ($p=0.003$) and ALNS on 9 of 15 ($p=0.11$). On the 15 A1/A2 instances (large vehicles, about 6 routes), it is worse than both rivals on 14 of 15 instances ($p<0.001$): $-14.8\%$ against $-17.3\%$ and $-17.7\%$, with 6.5 vehicles against 6.3.
+
+\begin{table}[t]
+\caption{Experiment 2: average gap $\Delta$ (\%) to the published solutions of~\cite{masmoudi2026} per family, and overall gaps and vehicles (30 instances, 5 seeds, 60 s; best in bold)}\label{tab:main}
+\centering\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+Family (inst.) & MS-VNS & Q-VNS & $N_4$ & ops-rnd & ops-ALNS & ops-Q \\
+\midrule
+A0-C (5)  & 4.70 & 0.36 & $-1.38$ & $-12.03$ & $-13.03$ & $\mathbf{-13.51}$ \\
+A0-R (5)  & 4.32 & 2.46 & 1.61 & $-8.16$ & $-8.94$ & $\mathbf{-8.99}$ \\
+A0-RC (5) & 6.90 & 3.02 & 1.81 & $-6.29$ & $-7.70$ & $\mathbf{-8.54}$ \\
+A1-C (5)  & 2.25 & $-7.18$ & $-9.04$ & $\mathbf{-19.04}$ & $-18.44$ & $-16.59$ \\
+A2-R (5)  & 3.73 & $-1.08$ & $-4.80$ & $\mathbf{-13.79}$ & $-13.67$ & $-11.44$ \\
+A2-RC (5) & 0.33 & $-5.31$ & $-8.20$ & $\mathbf{-20.16}$ & $-19.90$ & $-16.21$ \\
+\midrule
+All: avg.\ $\Delta$ & 3.71 & $-1.29$ & $-3.33$ & $-13.25$ & $\mathbf{-13.61}$ & $-12.55$ \\
+All: best $\Delta$  & 0.26 & $-3.65$ & $-6.01$ & $-14.48$ & $-14.86$ & $\mathbf{-15.12}$ \\
+All: vehicles       & 17.32 & 16.76 & 16.57 & 15.00 & $\mathbf{14.87}$ & 14.95 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{Paired Wilcoxon tests of ops-Q against each rival on per-instance mean cost (better/worse: instances; median difference in $f$; negative favors ops-Q)}\label{tab:tests}
+\centering
+\begin{tabular}{lrrrr}
+\toprule
+Rival & b/w & med.\ diff. & $p$ & $p_{\text{Holm}}$ \\
+\midrule
+MS-VNS & 30/0 & $-2821$ & $<10^{-6}$ & $<10^{-6}$ \\
+Q-VNS & 30/0 & $-1961$ & $<10^{-6}$ & $<10^{-6}$ \\
+$N_4$ only & 30/0 & $-1775$ & $<10^{-6}$ & $<10^{-6}$ \\
+ops-ALNS & 10/20 & $+98$ & 0.152 & 0.304 \\
+ops-random & 13/17 & $+114$ & 0.839 & 0.839 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+
+
+\textit{Mechanism (qualitative analysis).} Fig.~\ref{fig:operators} shows how often each pair is chosen and fails. On A0, where capacities are tight, greedy insertion leaves a customer without a feasible position in 41--59\% of the moves under uniform random selection (ops-random, not in Fig.~\ref{fig:operators}), against 1--7\% for regret-2 after random, related or worst removal. The agent's four regret-2 pairs take 71\% of its steps (ALNS: 61\%), which explains its advantage on A0.
+
+On A1/A2 instances, greedy insertion rarely fails (1--3\% under random selection), and the only failing operator is route removal (36--44\% infeasible, ops-random). Yet it is the only operator that closes a route, worth 1000 cost units, about a third of the total distance. With regret-2 it improves the current solution in only 63--71\% of its moves (other regret-2 pairs: 91--97\%). Since a step earns $+2$ for any improvement and $-1$ for a failure, whatever the gain, the agent learns to avoid route removal (9\% of its steps, against 19\% for ALNS and 25\% for random) and ends with more vehicles. This reward suits A0, where wasted moves are the main cost, but misleads the agent where rare large gains dominate.
+
+
+
+\subsection{Parameter sensitivity}
+In Table~\ref{tab:sens}, one parameter of ops-Q is varied at a time on six instances (one per family, 3 seeds, 60\,s; 144 runs, all feasible). The average gap moves between $-14.6\%$ and $-16.8\%$, a range as wide as the differences between selectors. Only $\alpha=0.05$ differs from the default at the 5\% level, and only with its 18 runs paired individually (worse, $p=0.012$; per-instance mean cost: $p=0.094$); none differs after Holm correction. Faster learning helps ($\alpha=0.3$ comes close to ALNS), whereas $\alpha=0.05$, $\varepsilon_0=0.1$ or $\gamma=0.99$ hurts. Without the infeasibility penalty, or rewarding new bests only, route removal on A1/A2 rises from 7.5\% to 19--27\% of the steps and the A1/A2 gap improves, approaching the roulette wheel, while A0 gets worse. No single per-step reward serves both fleet classes, so this trade-off lies in the reward design rather than in the learning rule, consistent with the mechanism of Section~V-C.
+
+\begin{table}[t]
+\caption{Sensitivity of ops-Q: average gap $\Delta$ (\%) overall and per fleet class, and share of route-removal steps on A1/A2 (6 instances, 3 seeds, 60 s)}\label{tab:sens}
+\centering\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrr}
+\toprule
+Setting & $\Delta$ all & $\Delta$ A0 & $\Delta$ A1/A2 & route \% \\
+\midrule
+Default ($\alpha$=0.1, $\gamma$=0.9, $\varepsilon_0$=0.3) & $-15.99$ & $-12.66$ & $-19.31$ & 7.5 \\
+$\alpha=0.05$ & $-14.89$ & $-11.89$ & $-17.89$ & 8.0 \\
+$\alpha=0.3$ & $\mathbf{-16.75}$ & $-13.14$ & $-20.35$ & 11.9 \\
+$\gamma=0.5$ & $-16.04$ & $\mathbf{-13.18}$ & $-18.91$ & 6.6 \\
+$\gamma=0.99$ & $-14.64$ & $-10.25$ & $-19.04$ & 11.0 \\
+$\varepsilon_0=0.1$ & $-14.72$ & $-11.93$ & $-17.51$ & 8.8 \\
+$\varepsilon_0=0.5$ & $-15.76$ & $-12.57$ & $-18.94$ & 10.1 \\
+Reward: new best only & $-15.66$ & $-10.26$ & $\mathbf{-21.06}$ & 27.2 \\
+Reward: no penalty & $-15.88$ & $-11.96$ & $-19.79$ & 18.8 \\
+\midrule
+ops-ALNS (reference) & $-16.97$ & $-12.13$ & $-21.81$ & 19.8 \\
+ops-random (reference) & $-16.12$ & $-10.47$ & $-21.77$ & 25.3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Discussion: strengths and limitations}
+\textit{Operator portfolio.} The strength of the portfolio is that regret-2 insertion and route removal attack the vehicle term, which dominates~\eqref{eq:obj}. Distance falls by 22\% against MS-VNS. The cost is computational: a destroy-and-repair step is far more expensive than a swap, so only about 136 restarts fit in 60\,s, against 423 for MS-VNS.
+
+\textit{Learned vs.\ adaptive selection.} Q-learning uses the search state, needs no hand-set weights, and is best where the main risk is wasting moves (A0), but its quality is bounded by its reward, and about 2{,}700 online steps per run leave little data to correct a misleading reward, hence the larger spread. The notebook's adaptation study (six instances, 3 seeds, on Colab, so its gaps differ from Table~\ref{tab:sens}: $-13.4\%$ vs.\ $-16.0\%$ for ops-Q) shows how: ops-Q's most-chosen pair rises from 38\% to 61\% of its steps between the first and last third of a run (up to 90\%), whereas the roulette wheel stays at 16--18\% and is more robust. The agent commits to whichever pair worked early, which differs between runs. The operators matter far more than the mechanism that selects among them.
+
+\textit{Objectives.} The first objective is met (Section~IV-C), the diagnosis of the second holds on 30 instances (Section~V-B), and the third gives a negative but explained result: the learned selector matches the roulette wheel without beating it, for the cause found in Sections~V-C and V-D.
+
+\textit{Limitations.} The comparison with~\cite{masmoudi2026} mixes languages and hardware (Section~V-A). Only 30 of the 60 instances with 200 customers and one time limit were used, scalability beyond 200 customers was not evaluated, and the Chen--Shi instances used in~\cite{masmoudi2026} are not public, so ALNS could not be compared on them.
+
+\section{Conclusions}
+The MS-VNS of~\cite{masmoudi2026} was reimplemented and validated for multi-compartment routing with reconfigurable vehicles and frigoboxes, and learned search control was studied at two levels. At the neighborhood level the decision is nearly trivial: always applying remove-insert beats both the original policy and Q-learning. Inside remove-insert, a destroy-and-repair portfolio ends 12.5--13.6\% below the published solutions with about 2.4 fewer vehicles than MS-VNS, and Q-learning selection matches the ALNS roulette wheel and random choice overall. It is best with small vehicles, but its penalty-based reward makes it avoid route removal with large ones. The main challenges (Section~V-E) were the paper--code differences, Python's speed and the unavailable Chen--Shi instances. Future work includes a reward proportional to the improvement in $f$, instance features in the state, learning across instances, and a C++ implementation for a like-for-like comparison with~\cite{masmoudi2026}. Code: \url{https://github.com/SadiaWaseem/571-Project}; its notebook~\cite{code2026} reproduces the tables of Section~V.
+
+\section*{Acknowledgment}
+Claude (Anthropic) assisted with coding, debugging, and
+editing parts of the text, as permitted in ISE 571.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}
